@@ -4,7 +4,7 @@ enum _HomeFeed {
   banners('banner/list?no_paginate=1'),
   online('training/catalog?size=6'),
   products('product/list?size=6&is_show_landing=true&sort=-created_at'),
-  classroom('course/no/list?no_paginate=1&sort=-created_at');
+  classroom('course/list?no_paginate=1&sort=-created_at');
 
   const _HomeFeed(this.path);
   final String path;
@@ -25,10 +25,42 @@ class _LandingState extends State<_Landing> {
   final errors = <_HomeFeed>{};
   Future<void>? pending;
   int active = 0;
+  static const _storyStorage = FlutterSecureStorage();
+  static const _storyKey = 'oyudent.home.seen_stories.v1';
+  final seenStories = <String>{};
+  late final Future<void> _loadedStories;
+  Future<void>? _savingStories;
+  bool _storiesReady = false;
+
+  Future<void> _restoreSeenStories() async {
+    try {
+      final value = await _storyStorage.read(key: _storyKey);
+      if (value != null)
+        seenStories.addAll((jsonDecode(value) as List).whereType<String>());
+    } catch (_) {
+      // Keep the home feed available if device storage is inaccessible.
+    } finally {
+      if (mounted) setState(() => _storiesReady = true);
+    }
+  }
+
+  void _markStorySeen(_Story story) {
+    if (!mounted || seenStories.contains(story.key)) return;
+    setState(() => seenStories.add(story.key));
+    final snapshot = jsonEncode(seenStories.toList());
+    _savingStories = (_savingStories ?? _loadedStories).then((_) async {
+      try {
+        await _storyStorage.write(key: _storyKey, value: snapshot);
+      } catch (_) {
+        // The story stays hidden in this session.
+      }
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadedStories = _restoreSeenStories();
     pending = _load(_HomeFeed.values);
   }
 
@@ -39,9 +71,7 @@ class _LandingState extends State<_Landing> {
           final rows = await widget.api.list(feed.path);
           if (!mounted) return;
           setState(() {
-            data[feed] = feed == _HomeFeed.classroom
-                ? _availableCourses(rows).take(3).toList()
-                : rows;
+            data[feed] = rows;
             errors.remove(feed);
           });
         } catch (_) {
@@ -72,15 +102,21 @@ class _LandingState extends State<_Landing> {
     return refresh;
   }
 
+  List<Record> get classroomPreview =>
+      _availableCourses(data[_HomeFeed.classroom] ?? []).take(3).toList();
+
   List<_Story> get stories {
     final online = data[_HomeFeed.online] ?? [];
-    final classroom = data[_HomeFeed.classroom] ?? [];
-    return [
+    final classroom = classroomPreview;
+    return <_Story>[
+      for (final banner in data[_HomeFeed.banners] ?? <Record>[])
+        if (text(banner, ['image_path']).isNotEmpty)
+          (catalog: null, row: banner),
       for (var i = 0; i < online.length || i < classroom.length; i++) ...[
         if (i < online.length) (catalog: Catalog.training, row: online[i]),
         if (i < classroom.length) (catalog: Catalog.courses, row: classroom[i]),
       ],
-    ];
+    ].where((story) => !seenStories.contains(story.key)).toList();
   }
 
   @override
@@ -105,6 +141,7 @@ class _LandingState extends State<_Landing> {
     }
     final storyRows = stories;
     final bannerRows = data[_HomeFeed.banners] ?? [];
+    final classroomRows = classroomPreview;
     return LayoutBuilder(
       builder: (context, bounds) {
         final wide = bounds.maxWidth >= 700;
@@ -136,7 +173,7 @@ class _LandingState extends State<_Landing> {
                 ),
               ),
             ),
-          if (storyRows.isNotEmpty)
+          if (_storiesReady && storyRows.isNotEmpty)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -145,7 +182,11 @@ class _LandingState extends State<_Landing> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 14),
-                _CourseStories(api: widget.api, stories: storyRows),
+                _CourseStories(
+                  api: widget.api,
+                  stories: storyRows,
+                  onSeen: _markStorySeen,
+                ),
               ],
             ),
           if (bannerRows.isNotEmpty)
@@ -180,16 +221,20 @@ class _LandingState extends State<_Landing> {
               ],
             ),
           widget.gameTile,
-          for (final (feed, catalog, title) in const [
-            (_HomeFeed.online, Catalog.training, 'Танд зориулсан сургалтууд'),
-            (_HomeFeed.products, Catalog.products, 'Шинэ бүтээгдэхүүн'),
-            (_HomeFeed.classroom, Catalog.courses, 'Танхимын сургалт'),
+          for (final (rows, catalog, title) in [
+            (data[_HomeFeed.online] ?? [], Catalog.training, 'Онлайн сургалт'),
+            (
+              data[_HomeFeed.products] ?? [],
+              Catalog.products,
+              'Шинэ бүтээгдэхүүн',
+            ),
+            (classroomRows, Catalog.courses, 'Танхимын сургалт'),
           ])
-            if (data[feed]?.isNotEmpty == true)
+            if (rows.isNotEmpty)
               _HomeShelf(
                 api: widget.api,
                 catalog: catalog,
-                rows: data[feed]!,
+                rows: rows,
                 title: title,
               ),
         ];
@@ -500,13 +545,7 @@ class _BannerDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final raw = text(row, ['url']);
-    final uri = _https(
-      raw.startsWith('/')
-          ? Uri.https('oyudent.com').resolve(raw).toString()
-          : raw.contains('://')
-          ? raw
-          : 'https://$raw',
-    );
+    final uri = _storyLink(raw);
     final title = text(row, ['title']);
     final description = text(row, ['description']);
     return Scaffold(
@@ -525,7 +564,7 @@ class _BannerDetail extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Text(description),
             ),
-          if (raw.isNotEmpty && uri != null)
+          if (uri != null)
             Padding(
               padding: const EdgeInsets.only(top: 16),
               child: FilledButton.icon(

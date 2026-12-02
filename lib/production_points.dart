@@ -16,10 +16,24 @@ class _PointsScreen extends StatefulWidget {
 }
 
 class _PointsScreenState extends State<_PointsScreen> {
-  late Future<({Object? balance, List<Record> history, List<Record> courses})>
+  late Future<
+    ({
+      Object? balance,
+      Object? bonus,
+      List<Record> history,
+      List<Record> courses,
+    })
+  >
   _future = _load();
 
-  Future<({Object? balance, List<Record> history, List<Record> courses})>
+  Future<
+    ({
+      Object? balance,
+      Object? bonus,
+      List<Record> history,
+      List<Record> courses,
+    })
+  >
   _load() async {
     final result = await Future.wait([
       widget.api.signedIn
@@ -32,9 +46,13 @@ class _PointsScreenState extends State<_PointsScreen> {
             )
           : Future.value(<Record>[]),
       widget.api.list('training/catalog?no_paginate=1'),
+      widget.api.signedIn
+          ? widget.api.detail('doctor/bonus/daily', authenticated: true)
+          : Future.value(<String, dynamic>{}),
     ]);
     return (
       balance: (result[0] as Record)['balance'],
+      bonus: (result[3] as Record)['balance'],
       history: result[1] as List<Record>,
       courses: (result[2] as List<Record>)
           .where(
@@ -177,8 +195,12 @@ class _PointsScreenState extends State<_PointsScreen> {
                       const SizedBox(width: 16),
                       Expanded(
                         child: InkWell(
-                          onTap: () =>
-                              _push(context, _DailyGame(store: widget.store)),
+                          onTap: () async {
+                            if (!widget.api.signedIn) await widget.onLogin();
+                            if (!mounted || !widget.api.signedIn) return;
+                            await _push(context, _DailyGame(api: widget.api));
+                            if (mounted) await _refresh();
+                          },
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -187,7 +209,7 @@ class _PointsScreenState extends State<_PointsScreen> {
                                 style: TextStyle(color: Colors.white70),
                               ),
                               Text(
-                                '${widget.store.localPoints}',
+                                '${data?.bonus ?? '—'}',
                                 style: const TextStyle(
                                   color: _highlight,
                                   fontSize: 33,

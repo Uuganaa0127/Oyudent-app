@@ -41,7 +41,7 @@ void main() {
       expect(loading, findsOneWidget);
 
       api.requests['training/catalog']!.single.complete([]);
-      api.requests['course/no/list']!.single.complete([]);
+      api.requests['course/list']!.single.complete([]);
       api.requests['product/list']!.single.completeError(Exception('offline'));
       await tester.pumpAndSettle();
       expect(loading, findsNothing);

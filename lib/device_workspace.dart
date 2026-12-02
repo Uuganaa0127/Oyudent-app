@@ -80,6 +80,9 @@ class DeviceWorkspace extends ChangeNotifier {
 
   static String day(DateTime t) =>
       t.toLocal().toIso8601String().substring(0, 10);
+  bool playedOn(DateTime time) =>
+      rows('game').any((row) => row['day'] == day(time));
+
   Future<void> reward(DateTime now) => update('game', (list) {
     final today = day(now);
     if (!list.any((r) => r['day'] == today)) list.add({'day': today});

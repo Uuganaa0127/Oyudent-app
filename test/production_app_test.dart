@@ -10,6 +10,7 @@ class _FakeApi extends ProductionApi {
   String get localOwner => 'doctor/test';
   final calls = <String>[];
   final submissions = <Record>[];
+  bool dailyBonusClaimed = false;
 
   @override
   bool get signedIn => true;
@@ -22,6 +23,10 @@ class _FakeApi extends ProductionApi {
   }) async {
     calls.add(path);
     submissions.add(body);
+    if (path == 'doctor/bonus/daily') {
+      dailyBonusClaimed = true;
+      return {'balance': 1, 'played': true};
+    }
     return {
       'status_code': 'PENDING',
       'amount': 12000,
@@ -47,7 +52,7 @@ class _FakeApi extends ProductionApi {
       'product/list' => [
         {'id': 'product', 'name': 'Test product'},
       ],
-      'course/no/list' => [
+      'course/list' => [
         {'id': 'onsite', 'title': 'Test workshop'},
       ],
       'course/price/list' => [
@@ -76,6 +81,12 @@ class _FakeApi extends ProductionApi {
         'id': 'onsite',
         'title': 'Test workshop',
         'is_active_registered': true,
+      };
+    }
+    if (path == 'doctor/bonus/daily') {
+      return {
+        'balance': dailyBonusClaimed ? 1 : 0,
+        'played': dailyBonusClaimed,
       };
     }
     if (path == 'doctor/point/balance') return {'balance': 375};
@@ -134,13 +145,28 @@ class _CourseTestApi extends _FakeApi {
     }
     if (route == 'training/catalog') {
       return [
-        {'id': 'training', 'title': 'First course'},
-        {'id': 'other', 'title': 'Second course'},
+        {
+          'id': 'training',
+          'title': 'First course',
+          'category_name': 'Clinical',
+        },
+        {'id': 'other', 'title': 'Second course', 'category_name': 'Practice'},
       ];
     }
-    if (route == 'course/no/list') {
+    if (route == 'course/list') {
       return [
-        {'id': 'onsite', 'title': 'Open session', 'is_active_registered': true},
+        {
+          'id': 'onsite',
+          'title': 'Open session',
+          'is_active_registered': true,
+          'category_name': 'Lecture',
+        },
+        {
+          'id': 'workshop',
+          'title': 'Hands-on session',
+          'is_active_registered': true,
+          'category_name': 'Workshop',
+        },
         {
           'id': 'closed',
           'title': 'Closed session',
@@ -155,9 +181,14 @@ class _CourseTestApi extends _FakeApi {
 class _NoOnsiteApi extends _FakeApi {
   @override
   Future<List<Record>> list(String path, {bool authenticated = false}) {
-    if (Uri.parse(path).path == 'course/no/list') {
+    if (Uri.parse(path).path == 'course/list') {
       return Future.value([
-        {'id': 'past', 'title': 'Past workshop', 'is_active_registered': false},
+        {
+          'id': 'past',
+          'title': 'Past workshop',
+          'is_active_registered': true,
+          'end_date': '2020-01-01T09:00:00+08:00',
+        },
       ]);
     }
     return super.list(path, authenticated: authenticated);
@@ -185,6 +216,7 @@ void main() {
     expect(find.text('2 / 2'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.text('Сургалтын стори'), findsNothing);
     expect(find.text('Клиник кейс'), findsNothing);
     await tester.scrollUntilVisible(
       find.text('Test product'),
@@ -204,7 +236,36 @@ void main() {
     await tester.tap(find.text('Test product'));
     await tester.pumpAndSettle();
     expect(find.text('Product API details'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(OyudentProductionApp(api: _FakeApi()));
+    await tester.pumpAndSettle();
+    expect(find.text('Сургалтын стори'), findsNothing);
   });
+  testWidgets(
+    'Online and classroom course catalogs filter using API categories',
+    (tester) async {
+      await tester.pumpWidget(OyudentProductionApp(api: _CourseTestApi()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Сургалт'));
+      await tester.pumpAndSettle();
+      expect(find.text('Сургалт авах'), findsOneWidget);
+      await tester.tap(find.text('Бүх ангилал'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Practice').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Second course'), findsOneWidget);
+      expect(find.text('First course'), findsNothing);
+      await tester.tap(find.text('Танхим'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Бүх ангилал'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Workshop').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Hands-on session'), findsOneWidget);
+      expect(find.text('Open session'), findsNothing);
+    },
+  );
+
   testWidgets(
     'Training order requires confirmation and shows the server invoice',
     (tester) async {
@@ -444,7 +505,7 @@ void main() {
   testWidgets(
     'Completing the matching game awards once and survives opening it again',
     (tester) async {
-      final api = _CourseTestApi();
+      final api = _FakeApi();
       await tester.pumpWidget(OyudentProductionApp(api: api));
       await tester.pumpAndSettle();
       final game = find.text('Өдрийн тоглоом');
@@ -480,6 +541,10 @@ void main() {
           }
           await tester.tap(cards.at(first));
           await tester.pump();
+          expect(
+            tester.widget<FilledButton>(cards.at(first)).onPressed,
+            isNull,
+          );
           await tester.tap(cards.at(next));
           await tester.pump(const Duration(milliseconds: 600));
           await tester.pumpAndSettle();
@@ -488,10 +553,12 @@ void main() {
       expect(find.text('Өнөөдрийн 1 бонус оноог авлаа'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
+      expect(find.text('Өнөөдрийн бонус оноог авсан'), findsOneWidget);
       await tester.tap(game);
       await tester.pumpAndSettle();
       expect(find.text('Өнөөдрийн 1 бонус оноог авлаа'), findsOneWidget);
       expect(cards, findsNothing);
+      expect(api.submissions, [{}]);
     },
   );
   testWidgets(

@@ -1,46 +1,86 @@
 part of 'production_app.dart';
 
-typedef _Story = ({Catalog catalog, Record row});
+typedef _Story = ({Catalog? catalog, Record row});
 
-class _CourseStories extends StatefulWidget {
-  const _CourseStories({required this.api, required this.stories});
-  final ProductionApi api;
-  final List<_Story> stories;
-  @override
-  State<_CourseStories> createState() => _CourseStoriesState();
+extension on _Story {
+  String get key => '${catalog?.name ?? 'banner'}/${row['id']}';
+  String get title => catalog?.title(row) ?? text(row, ['title']);
+  String get image => catalog?.image(row) ?? text(row, ['image_path']);
+  IconData get icon => catalog?.icon ?? Icons.photo_outlined;
 }
 
-class _CourseStoriesState extends State<_CourseStories> {
-  final seen = <String>{};
-  String id(_Story story) => '${story.catalog.name}/${story.row['id']}';
+Uri? _storyLink(String value) {
+  final parsed = Uri.tryParse(value);
+  if (value.isEmpty || parsed == null) return null;
+  return _https(
+    value.startsWith('/')
+        ? Uri.https('oyudent.com').resolveUri(parsed).toString()
+        : value.contains('://')
+        ? value
+        : 'https://$value',
+  );
+}
+
+class _CourseStories extends StatelessWidget {
+  const _CourseStories({
+    required this.api,
+    required this.stories,
+    required this.onSeen,
+  });
+  final ProductionApi api;
+  final List<_Story> stories;
+  final ValueChanged<_Story> onSeen;
+
+  Future<void> open(BuildContext context, int index) async {
+    final story = stories[index];
+    final link = _storyLink(text(story.row, ['url', 'link_url']));
+    if (link != null) {
+      try {
+        if (await launchUrl(link, mode: LaunchMode.externalApplication)) {
+          onSeen(story);
+          return;
+        }
+      } catch (_) {}
+      if (context.mounted) _notice(context, 'Холбоосыг нээж чадсангүй.');
+      return;
+    }
+    onSeen(story);
+    if (story.catalog == null) {
+      await _push(context, _BannerDetail(row: story.row));
+      return;
+    }
+    final courses = stories
+        .where(
+          (item) =>
+              item.catalog != null &&
+              _storyLink(text(item.row, ['url', 'link_url'])) == null,
+        )
+        .toList();
+    await _push(
+      context,
+      _StoryViewer(
+        api: api,
+        stories: courses,
+        initial: courses.indexOf(story),
+        onSeen: onSeen,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 78 + 2.7 * MediaQuery.textScalerOf(context).scale(12),
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
-      itemCount: widget.stories.length,
+      itemCount: stories.length,
       separatorBuilder: (_, _) => const SizedBox(width: 14),
       itemBuilder: (context, i) {
-        final s = widget.stories[i];
-        final title = s.catalog.title(s.row);
+        final s = stories[i];
         return SizedBox(
           width: 74,
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: () async {
-              setState(() => seen.add(id(s)));
-              await _push(
-                context,
-                _StoryViewer(
-                  api: widget.api,
-                  stories: widget.stories,
-                  initial: i,
-                  onSeen: (story) {
-                    if (mounted) setState(() => seen.add(id(story)));
-                  },
-                ),
-              );
-            },
+            onTap: () => open(context, i),
             child: Column(
               children: [
                 Container(
@@ -49,28 +89,20 @@ class _CourseStoriesState extends State<_CourseStories> {
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: seen.contains(id(s))
-                          ? Colors.blueGrey.shade200
-                          : _brand,
-                      width: 2,
-                    ),
+                    border: Border.all(color: _brand, width: 2),
                   ),
                   child: ClipOval(
-                    child: s.catalog.image(s.row).isEmpty
+                    child: s.image.isEmpty
                         ? const ColoredBox(
                             color: _night,
                             child: CustomPaint(painter: _MolarArt()),
                           )
-                        : _WebsiteImage(
-                            url: s.catalog.image(s.row),
-                            icon: s.catalog.icon,
-                          ),
+                        : _WebsiteImage(url: s.image, icon: s.icon),
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  title,
+                  s.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -146,7 +178,7 @@ class _StoryViewerState extends State<_StoryViewer> {
               },
               itemBuilder: (context, i) {
                 final s = widget.stories[i];
-                final image = s.catalog.image(s.row);
+                final image = s.image;
                 return Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 700),
@@ -161,25 +193,25 @@ class _StoryViewerState extends State<_StoryViewer> {
                               child: image.isEmpty
                                   ? Center(
                                       child: Icon(
-                                        s.catalog.icon,
+                                        s.icon,
                                         size: 86,
                                         color: Colors.white70,
                                       ),
                                     )
                                   : _WebsiteImage(
                                       url: image,
-                                      icon: s.catalog.icon,
+                                      icon: s.icon,
                                       fit: BoxFit.contain,
                                     ),
                             ),
                           ),
                           const SizedBox(height: 14),
                           Text(
-                            s.catalog.label,
+                            s.catalog!.label,
                             style: const TextStyle(color: Colors.white70),
                           ),
                           Text(
-                            s.catalog.title(s.row),
+                            s.title,
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.headlineSmall
@@ -194,7 +226,7 @@ class _StoryViewerState extends State<_StoryViewer> {
                               context,
                               _Details(
                                 api: widget.api,
-                                catalog: s.catalog,
+                                catalog: s.catalog!,
                                 row: s.row,
                               ),
                             ),

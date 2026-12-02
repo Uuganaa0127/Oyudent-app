@@ -1,8 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val uploadPropertiesFile = rootProject.file("key.properties")
+val uploadProperties = Properties()
+if (uploadPropertiesFile.isFile) {
+    uploadPropertiesFile.inputStream().use { uploadProperties.load(it) }
+}
+
+val uploadStore = uploadProperties.getProperty("storeFile")
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+val hasUploadSigning = uploadStore?.isFile == true &&
+    listOf("storePassword", "keyAlias", "keyPassword").all {
+        !uploadProperties.getProperty(it).isNullOrBlank()
+    }
 
 android {
     namespace = "com.oyudent.oyudent"
@@ -15,8 +31,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.oyudent.oyudent"
+        applicationId = "com.oyudent"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -29,11 +44,30 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasUploadSigning) {
+            create("release") {
+                storeFile = uploadStore
+                storePassword = uploadProperties.getProperty("storePassword")
+                keyAlias = uploadProperties.getProperty("keyAlias")
+                keyPassword = uploadProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasUploadSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(hasUploadSigning) {
+            "Configure the Play upload keystore in android/key.properties before building a release."
         }
     }
 }

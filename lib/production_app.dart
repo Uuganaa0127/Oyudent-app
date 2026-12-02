@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -40,7 +43,7 @@ class OyudentProductionApp extends StatelessWidget {
 
 enum Catalog {
   brands('Бренд', 'partner/list', Icons.storefront_outlined),
-  courses('Танхимын сургалт', 'course/no/list', Icons.event_outlined),
+  courses('Танхимын сургалт', 'course/list', Icons.event_outlined),
   training('Онлайн сургалт', 'training/catalog', Icons.play_circle_outline),
   products('Бүтээгдэхүүн', 'product/list', Icons.inventory_2_outlined),
   myTraining('Миний сургалт', 'training/my/list', Icons.school_outlined),
@@ -121,7 +124,7 @@ String? _registrationClosedReason(Record course) {
   );
   if (remaining != null && remaining <= 0) return 'Суудал дүүрсэн';
   final deadline = DateTime.tryParse(course['end_date']?.toString() ?? '');
-  if (deadline != null && DateTime.now().isAfter(deadline)) {
+  if (deadline != null && !DateTime.now().isBefore(deadline)) {
     return 'Бүртгэлийн хугацаа дууссан';
   }
   return null;
@@ -313,16 +316,16 @@ class _OyudentHomeState extends State<_OyudentHome> {
           children: [
             _Landing(
               api: api,
-              gameTile: localPage(
-                (store) => _GameTile(
-                  played: store
-                      .rows('game')
-                      .any(
-                        (r) => r['day'] == DeviceWorkspace.day(DateTime.now()),
-                      ),
-                  onTap: () => _push(context, _DailyGame(store: store)),
-                ),
-                pending: const SizedBox.shrink(),
+              gameTile: _DailyGameEntry(
+                key: ValueKey(sessionRevision),
+                api: api,
+                open: () async {
+                  await session;
+                  if (!mounted) return;
+                  if (!api.signedIn) await profile(forLogin: true);
+                  if (!mounted || !api.signedIn) return;
+                  await _push(context, _DailyGame(api: api));
+                },
               ),
             ),
             if (tab == 1)
@@ -411,7 +414,7 @@ class _CourseBrowse extends StatelessWidget {
           spacing: 12,
           children: [
             Text(
-              'Сургалтууд',
+              'Сургалт авах',
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                 fontWeight: FontWeight.w800,
                 letterSpacing: -.9,
@@ -600,6 +603,10 @@ class _CatalogListState extends State<_CatalogList>
   late Future<List<Record>> _rows = _load();
   final _search = TextEditingController();
   String _query = '';
+  String? _category;
+
+  String _categoryOf(Record row) =>
+      text(row, ['category_name', 'category_code']);
 
   @override
   bool get wantKeepAlive => true;
@@ -619,14 +626,13 @@ class _CatalogListState extends State<_CatalogList>
         query['is_show_landing'] = 'true';
       }
     }
-    final rows = await widget.api.list(
+    return widget.api.list(
       Uri(path: widget.catalog.path, queryParameters: query).toString(),
       authenticated:
           widget.catalog == Catalog.myTraining ||
           widget.catalog == Catalog.certificates ||
           widget.catalog == Catalog.enrollments,
     );
-    return widget.catalog == Catalog.courses ? _availableCourses(rows) : rows;
   }
 
   Future<void> _refresh() async {
@@ -653,7 +659,10 @@ class _CatalogListState extends State<_CatalogList>
         if (snapshot.hasError) {
           return _Retry(error: snapshot.error!, retry: _refresh);
         }
-        final rows = snapshot.data ?? [];
+        final loaded = snapshot.data ?? [];
+        final rows = widget.catalog == Catalog.courses
+            ? _availableCourses(loaded)
+            : loaded;
         if (rows.isEmpty) {
           if (widget.catalog == Catalog.courses) {
             return Center(
@@ -719,7 +728,19 @@ class _CatalogListState extends State<_CatalogList>
           Catalog.enrollments,
           Catalog.myTraining,
         ].contains(catalog);
+        final courseCatalog =
+            catalog == Catalog.training || catalog == Catalog.courses;
+        final categories = courseCatalog
+            ? (rows
+                  .map(_categoryOf)
+                  .where((name) => name.isNotEmpty)
+                  .toSet()
+                  .toList()
+                ..sort())
+            : <String>[];
+        final category = categories.contains(_category) ? _category : null;
         final filtered = rows
+            .where((row) => category == null || _categoryOf(row) == category)
             .where(
               (row) => catalog
                   .title(row)
@@ -752,6 +773,28 @@ class _CatalogListState extends State<_CatalogList>
                   ),
                 ),
               ),
+            if (categories.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey((catalog, category)),
+                  initialValue: category ?? '',
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Ангилал'),
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('Бүх ангилал'),
+                    ),
+                    for (final name in categories)
+                      DropdownMenuItem(
+                        value: name,
+                        child: Text(name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _category = value),
+                ),
+              ),
             if (filtered.isEmpty)
               const Expanded(
                 child: Center(child: Text('Хайлтад тохирох мэдээлэл алга.')),
@@ -765,7 +808,7 @@ class _CatalogListState extends State<_CatalogList>
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     children: [
                       _CourseSlides(
-                        key: ValueKey((catalog, _query)),
+                        key: ValueKey((catalog, _query, category)),
                         api: widget.api,
                         catalog: catalog,
                         rows: filtered,
