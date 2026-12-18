@@ -24,6 +24,19 @@ class DeviceWorkspace extends ChangeNotifier {
     'cart',
     'redemptions',
   ];
+  static Future<void> clearStoredData(String owner) async {
+    final workspace = DeviceWorkspace(owner);
+    try {
+      await Future.wait(
+        sections.map(
+          (section) => _storage.delete(key: workspace._key(section)),
+        ),
+      );
+    } finally {
+      workspace.dispose();
+    }
+  }
+
   Future<void> load() => _loading ??= _read().catchError((Object e) {
     _loading = null;
     throw e;

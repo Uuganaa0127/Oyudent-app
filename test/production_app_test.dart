@@ -117,6 +117,14 @@ class _CourseTestApi extends _FakeApi {
     return {'first_name': 'Тест'};
   }
 
+  String? deletionPassword;
+
+  @override
+  Future<void> deleteAccount(String password) async {
+    deletionPassword = password;
+    loggedIn = false;
+  }
+
   @override
   Future<List<Record>> list(String path, {bool authenticated = false}) async {
     final route = Uri.parse(path).path;
@@ -460,6 +468,37 @@ void main() {
       expect(find.text('Issued certificate'), findsOneWidget);
     },
   );
+  testWidgets(
+    'Profile requires confirmation and password to delete the account',
+    (tester) async {
+      final api = _CourseTestApi()..loggedIn = true;
+      await tester.pumpWidget(OyudentProductionApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Миний профайл'));
+      await tester.pumpAndSettle();
+      final delete = find.widgetWithText(TextButton, 'Бүртгэл устгах');
+      await tester.ensureVisible(delete);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Цуцлах'));
+      await tester.pumpAndSettle();
+      expect(api.deletionPassword, isNull);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      final confirm = find.widgetWithText(TextButton, 'Бүртгэлээ устгах');
+      expect(tester.widget<TextButton>(confirm).onPressed, isNull);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Нууц үг'),
+        'fixture',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(api.deletionPassword, 'fixture');
+      expect(api.signedIn, isFalse);
+    },
+  );
+
   testWidgets('Profile library continues after sign-in and opens again', (
     tester,
   ) async {

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'device_workspace.dart';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -142,6 +144,18 @@ class ProductionApi {
       _token = null;
       rethrow;
     }
+  }
+
+  Future<void> deleteAccount(String password) async {
+    final owner = _owner;
+    final result = await submit('doctor/account/delete', {
+      'password': password,
+    });
+    if (result['deleted'] != true) {
+      throw const ApiError('Бүртгэл устгагдсангүй. Дахин оролдоно уу.');
+    }
+    await logout();
+    if (owner != null) await DeviceWorkspace.clearStoredData(owner);
   }
 
   Future<void> logout() async {

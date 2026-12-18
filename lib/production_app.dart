@@ -1376,6 +1376,66 @@ class _ProfileState extends State<_Profile> {
     }
   }
 
+  Future<void> _deleteAccount() async {
+    if (_busy) return;
+    var password = '';
+    final confirmed = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Бүртгэл устгах уу?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Аппын бүртгэл болон түүнд хандах эрх устна. Төлбөр, сертификатын бүртгэл хадгалагдаж болно.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Нууц үг'),
+                onChanged: (value) => update(() => password = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Цуцлах'),
+            ),
+            TextButton(
+              onPressed: password.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, password),
+              child: const Text('Бүртгэлээ устгах'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.api.deleteAccount(confirmed);
+      if (!mounted) return;
+      _phone.clear();
+      _password.clear();
+      _notice(context, 'Бүртгэл устгагдлаа.');
+      Navigator.pop(context);
+    } catch (error) {
+      if (mounted)
+        setState(() {
+          if (!widget.api.signedIn) _profile = null;
+          _error = _message(error);
+        });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _openLibrary() async {
     if (!widget.api.signedIn) {
       setState(() => _libraryAfterLogin = true);
@@ -1469,6 +1529,13 @@ class _ProfileState extends State<_Profile> {
             OutlinedButton(
               onPressed: _busy ? null : () => _changeSession(logout: true),
               child: const Text('Гарах'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _deleteAccount,
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: const Text('Бүртгэл устгах'),
             ),
           ] else ...[
             Text('Нэвтрэх', style: Theme.of(context).textTheme.headlineSmall),
